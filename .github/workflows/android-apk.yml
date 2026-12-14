@@ -6,6 +6,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,6 +22,53 @@ jobs:
 
       - name: Generate Android files
         run: flutter create --platforms=android .
+
+      - name: Restore Firebase Config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          test -n "$GOOGLE_SERVICES_JSON"
+          mkdir -p android/app
+          printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          python3 -c "import json; json.load(open('android/app/google-services.json')); print('Firebase JSON valid')"
+
+      - name: Configure Google Services Plugin
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          settings = next((p for p in [
+              Path("android/settings.gradle.kts"),
+              Path("android/settings.gradle")
+          ] if p.exists()), None)
+
+          app = next((p for p in [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle")
+          ] if p.exists()), None)
+
+          if not settings or not app:
+              raise SystemExit("Android Gradle files missing")
+
+          if "com.google.gms.google-services" not in settings.read_text():
+              line = ('    id("com.google.gms.google-services") version "4.4.2" apply false\n'
+                      if settings.suffix == ".kts" else
+                      "    id 'com.google.gms.google-services' version '4.4.2' apply false\n")
+              content = settings.read_text()
+              settings.write_text(re.sub(r'plugins\s*\{',
+                  lambda m: m.group(0) + '\n' + line, content, count=1))
+
+          if "com.google.gms.google-services" not in app.read_text():
+              line = ('    id("com.google.gms.google-services")\n'
+                      if app.suffix == ".kts" else
+                      "    id 'com.google.gms.google-services'\n")
+              content = app.read_text()
+              app.write_text(re.sub(r'plugins\s*\{',
+                  lambda m: m.group(0) + '\n' + line, content, count=1))
+
+          print("Google Services Plugin configured")
+          PY
 
       - name: Check Package Name
         run: |
