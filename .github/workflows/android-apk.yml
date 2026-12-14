@@ -21,9 +21,10 @@ jobs:
           channel: stable
 
       - name: Generate Android files
-        run: flutter create --platforms=android .
+        run: |
+          flutter create --org com.example --project-name sarthak_ai --platforms=android .
 
-      - name: Restore Firebase Config
+      - name: Configure Firebase JSON
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -38,41 +39,37 @@ jobs:
           from pathlib import Path
           import re
 
-          settings = next((p for p in [
-              Path("android/settings.gradle.kts"),
-              Path("android/settings.gradle")
-          ] if p.exists()), None)
+          settings = Path("android/settings.gradle.kts")
+          app = Path("android/app/build.gradle.kts")
 
-          app = next((p for p in [
-              Path("android/app/build.gradle.kts"),
-              Path("android/app/build.gradle")
-          ] if p.exists()), None)
+          if not settings.exists() or not app.exists():
+              raise SystemExit("Gradle files not found")
 
-          if not settings or not app:
-              raise SystemExit("Android Gradle files missing")
+          s = settings.read_text()
+          if "com.google.gms.google-services" not in s:
+              s = re.sub(
+                  r'plugins\s*\{',
+                  lambda m: m.group(0) + '\n    id("com.google.gms.google-services") version "4.4.2" apply false',
+                  s, count=1
+              )
+              settings.write_text(s)
 
-          if "com.google.gms.google-services" not in settings.read_text():
-              line = ('    id("com.google.gms.google-services") version "4.4.2" apply false\n'
-                      if settings.suffix == ".kts" else
-                      "    id 'com.google.gms.google-services' version '4.4.2' apply false\n")
-              content = settings.read_text()
-              settings.write_text(re.sub(r'plugins\s*\{',
-                  lambda m: m.group(0) + '\n' + line, content, count=1))
+          a = app.read_text()
+          if "com.google.gms.google-services" not in a:
+              a = re.sub(
+                  r'plugins\s*\{',
+                  lambda m: m.group(0) + '\n    id("com.google.gms.google-services")',
+                  a, count=1
+              )
+              app.write_text(a)
 
-          if "com.google.gms.google-services" not in app.read_text():
-              line = ('    id("com.google.gms.google-services")\n'
-                      if app.suffix == ".kts" else
-                      "    id 'com.google.gms.google-services'\n")
-              content = app.read_text()
-              app.write_text(re.sub(r'plugins\s*\{',
-                  lambda m: m.group(0) + '\n' + line, content, count=1))
-
-          print("Google Services Plugin configured")
+          print("Google Services configured")
           PY
 
       - name: Check Package Name
         run: |
-          grep -n "applicationId" android/app/build.gradle*
+          grep -n "applicationId" android/app/build.gradle.kts
+          grep -q 'applicationId = "com.example.sarthak_ai"' android/app/build.gradle.kts
 
       - name: Install dependencies
         run: flutter pub get
