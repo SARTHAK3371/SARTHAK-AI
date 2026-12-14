@@ -18,6 +18,9 @@ jobs:
           channel: stable
 
       - name: Generate Android files
+            - name: Check Package Name
+        run: |
+          grep -n "applicationId" android/app/build.gradle*
         run: flutter create --platforms=android .
 
       - name: Install dependencies
