@@ -1,15 +1,27 @@
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_ai/firebase_ai.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
   try {
     await Firebase.initializeApp();
-  } catch (_) {
-    // Firebase setup is required before AI chat can be used.
+
+    await FirebaseAppCheck.instance.activate(
+      androidProvider: AndroidProvider.debug,
+    );
+
+    debugPrint('Firebase initialized successfully');
+    debugPrint('Firebase App Check activated');
+  } catch (e, stackTrace) {
+    debugPrint('Firebase initialization error: $e');
+    debugPrint('$stackTrace');
   }
+
   runApp(const SarthakAIApp());
 }
 
@@ -38,6 +50,7 @@ class SarthakAIApp extends StatelessWidget {
 class ChatMessage {
   final String text;
   final bool isUser;
+
   ChatMessage(this.text, this.isUser);
 }
 
@@ -51,8 +64,11 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   final _controller = TextEditingController();
   final _scroll = ScrollController();
+
   final List<ChatMessage> _messages = [];
+
   ChatSession? _chat;
+
   bool _loading = false;
   String? _setupError;
 
@@ -63,90 +79,165 @@ class _ChatPageState extends State<ChatPage> {
     _initializeAI();
   }
 
+  // FIREBASE AND GEMINI INITIALIZATION
+
   Future<void> _initializeAI() async {
     try {
       if (Firebase.apps.isEmpty) {
-        setState(() => _setupError =
-            'Firebase जोडलेले नाही. README मधील Firebase setup पूर्ण करा.');
-        return;
+        throw Exception('Firebase is not initialized');
       }
+
       final model = FirebaseAI.googleAI().generativeModel(
         model: 'gemini-2.5-flash',
         systemInstruction: Content.text(
           'You are Sarthak AI, a helpful, respectful assistant. '
-          'Reply in the language used by the user. Be clear and age-appropriate.'
+          'Reply in the language used by the user. '
+          'Be clear, accurate and age-appropriate. '
+          'Support Marathi, Hindi and English.'
         ),
       );
+
       _chat = model.startChat();
-      if (mounted) setState(() => _setupError = null);
-    } catch (e) {
+
+      debugPrint('Gemini AI initialized successfully');
+
       if (mounted) {
-        setState(() => _setupError =
-            'AI सुरू झाले नाही. Firebase configuration तपासा.');
+        setState(() {
+          _setupError = null;
+        });
+      }
+    } catch (e, stackTrace) {
+      debugPrint('Gemini initialization error: $e');
+      debugPrint('$stackTrace');
+
+      if (mounted) {
+        setState(() {
+          _setupError = 'Gemini सुरू झाले नाही: $e';
+        });
       }
     }
   }
 
+  // LOAD CHAT HISTORY
+
   Future<void> _loadHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getStringList('sarthak_chat') ?? [];
-    if (!mounted) return;
-    setState(() {
-      for (final item in saved) {
-        final split = item.startsWith('U|');
-        _messages.add(ChatMessage(item.substring(2), split));
-      }
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      final saved = prefs.getStringList('sarthak_chat') ?? [];
+
+      if (!mounted) return;
+
+      setState(() {
+        for (final item in saved) {
+          if (item.length < 2 || item[1] != '|') {
+            continue;
+          }
+
+          final isUser = item.startsWith('U|');
+
+          _messages.add(
+            ChatMessage(item.substring(2), isUser),
+          );
+        }
+      });
+    } catch (e) {
+      debugPrint('History loading error: $e');
+    }
   }
 
+  // SAVE CHAT HISTORY
+
   Future<void> _saveHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      'sarthak_chat',
-      _messages.map((m) => '${m.isUser ? 'U' : 'A'}|${m.text}').toList(),
-    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      await prefs.setStringList(
+        'sarthak_chat',
+        _messages.map(
+          (m) => '${m.isUser ? 'U' : 'A'}|${m.text}',
+        ).toList(),
+      );
+    } catch (e) {
+      debugPrint('History saving error: $e');
+    }
   }
+
+  // SEND MESSAGE TO GEMINI
 
   Future<void> _send() async {
     final text = _controller.text.trim();
+
     if (text.isEmpty || _loading) return;
+
     _controller.clear();
+
     setState(() {
       _messages.add(ChatMessage(text, true));
       _loading = true;
     });
-    _saveHistory();
+
+    await _saveHistory();
+
     _jumpToBottom();
 
     try {
       if (_chat == null) {
-        throw Exception('Firebase setup required');
+        await _initializeAI();
       }
-      final response = await _chat!.sendMessage(Content.text(text));
+
+      if (_chat == null) {
+        throw Exception(
+          _setupError ?? 'Gemini AI is not initialized',
+        );
+      }
+
+      final response = await _chat!.sendMessage(
+        Content.text(text),
+      );
+
       final answer = response.text?.trim();
+
+      if (!mounted) return;
+
       setState(() {
-        _messages.add(ChatMessage(
-          (answer == null || answer.isEmpty)
-              ? 'मला उत्तर मिळाले नाही. पुन्हा प्रयत्न करा.'
-              : answer,
-          false,
-        ));
+        _messages.add(
+          ChatMessage(
+            (answer == null || answer.isEmpty)
+                ? 'मला उत्तर मिळाले नाही. पुन्हा प्रयत्न करा.'
+                : answer,
+            false,
+          ),
+        );
       });
+
       await _saveHistory();
-    } catch (e) {
+    } catch (e, stackTrace) {
+      debugPrint('Gemini message error: $e');
+      debugPrint('$stackTrace');
+
+      if (!mounted) return;
+
       setState(() {
-        _messages.add(ChatMessage(
-          'AI शी संपर्क झाला नाही. इंटरनेट आणि Firebase AI Logic सेटअप तपासा.',
-          false,
-        ));
+        _messages.add(
+          ChatMessage(
+            'Gemini AI Error:\n$e',
+            false,
+          ),
+        );
       });
     } finally {
       if (mounted) {
-        setState(() => _loading = false);
+        setState(() {
+          _loading = false;
+        });
+
         _jumpToBottom();
       }
     }
   }
+
+  // SCROLL TO BOTTOM
 
   void _jumpToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -160,10 +251,17 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  // CLEAR CHAT
+
   Future<void> _clearChat() async {
-    setState(() => _messages.clear());
+    setState(() {
+      _messages.clear();
+    });
+
     final prefs = await SharedPreferences.getInstance();
+
     await prefs.remove('sarthak_chat');
+
     await _initializeAI();
   }
 
@@ -174,6 +272,8 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
+  // MAIN CHAT UI
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -183,20 +283,30 @@ class _ChatPageState extends State<ChatPage> {
             CircleAvatar(
               radius: 17,
               backgroundColor: Color(0xFF7186FF),
-              child: Icon(Icons.auto_awesome, color: Colors.white, size: 19),
+              child: Icon(
+                Icons.auto_awesome,
+                color: Colors.white,
+                size: 19,
+              ),
             ),
             SizedBox(width: 10),
-            Text('Sarthak AI', style: TextStyle(fontWeight: FontWeight.w700)),
+            Text(
+              'Sarthak AI',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ],
         ),
         actions: [
           IconButton(
             tooltip: 'Clear chat',
-            onPressed: _clearChat,
+            onPressed: _loading ? null : _clearChat,
             icon: const Icon(Icons.delete_outline),
           ),
         ],
       ),
+
       body: Column(
         children: [
           if (_setupError != null)
@@ -207,10 +317,16 @@ class _ChatPageState extends State<ChatPage> {
               decoration: BoxDecoration(
                 color: Colors.orange.withValues(alpha: .12),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.orange.withValues(alpha: .4)),
+                border: Border.all(
+                  color: Colors.orange.withValues(alpha: .4),
+                ),
               ),
-              child: Text(_setupError!, style: const TextStyle(fontSize: 12)),
+              child: Text(
+                _setupError!,
+                style: const TextStyle(fontSize: 12),
+              ),
             ),
+
           Expanded(
             child: _messages.isEmpty
                 ? Center(
@@ -219,18 +335,33 @@ class _ChatPageState extends State<ChatPage> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.auto_awesome,
-                              size: 54, color: Color(0xFF91A2FF)),
+                          const Icon(
+                            Icons.auto_awesome,
+                            size: 54,
+                            color: Color(0xFF91A2FF),
+                          ),
+
                           const SizedBox(height: 18),
-                          const Text('नमस्कार! मी Sarthak AI',
-                              style: TextStyle(
-                                  fontSize: 23, fontWeight: FontWeight.bold)),
+
+                          const Text(
+                            'नमस्कार! मी Sarthak AI',
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+
                           const SizedBox(height: 8),
+
                           Text(
                             'तुम्हाला कशात मदत करू शकतो?',
-                            style: TextStyle(color: Colors.grey.shade400),
+                            style: TextStyle(
+                              color: Colors.grey.shade400,
+                            ),
                           ),
+
                           const SizedBox(height: 20),
+
                           const Wrap(
                             spacing: 8,
                             runSpacing: 8,
@@ -248,42 +379,62 @@ class _ChatPageState extends State<ChatPage> {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.all(14),
-                    itemCount: _messages.length + (_loading ? 1 : 0),
+                    itemCount:
+                        _messages.length + (_loading ? 1 : 0),
+
                     itemBuilder: (context, index) {
                       if (index == _messages.length) {
                         return const Align(
                           alignment: Alignment.centerLeft,
                           child: Padding(
                             padding: EdgeInsets.all(12),
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
                           ),
                         );
                       }
+
                       final m = _messages[index];
+
                       return Align(
                         alignment: m.isUser
                             ? Alignment.centerRight
                             : Alignment.centerLeft,
+
                         child: Container(
-                          constraints: const BoxConstraints(maxWidth: 330),
-                          margin: const EdgeInsets.symmetric(vertical: 6),
+                          constraints: const BoxConstraints(
+                            maxWidth: 330,
+                          ),
+
+                          margin: const EdgeInsets.symmetric(
+                            vertical: 6,
+                          ),
+
                           padding: const EdgeInsets.all(13),
+
                           decoration: BoxDecoration(
                             color: m.isUser
                                 ? const Color(0xFF4659B8)
                                 : const Color(0xFF202A3D),
+
                             borderRadius: BorderRadius.circular(17),
                           ),
+
                           child: SelectableText(m.text),
                         ),
                       );
                     },
                   ),
           ),
+
+          // MESSAGE INPUT
+
           SafeArea(
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+
               child: Row(
                 children: [
                   Expanded(
@@ -291,14 +442,24 @@ class _ChatPageState extends State<ChatPage> {
                       controller: _controller,
                       minLines: 1,
                       maxLines: 5,
+
                       textInputAction: TextInputAction.send,
+
                       onSubmitted: (_) => _send(),
+
                       decoration: InputDecoration(
                         hintText: 'Sarthak AI ला काही विचारा...',
+
                         filled: true,
+
                         fillColor: const Color(0xFF202A3D),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 18, vertical: 14),
+
+                        contentPadding:
+                            const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(28),
                           borderSide: BorderSide.none,
@@ -306,13 +467,19 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                     ),
                   ),
+
                   const SizedBox(width: 8),
+
                   CircleAvatar(
                     radius: 25,
                     backgroundColor: const Color(0xFF7186FF),
+
                     child: IconButton(
                       onPressed: _loading ? null : _send,
-                      icon: const Icon(Icons.send, color: Colors.white),
+                      icon: const Icon(
+                        Icons.send,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ],
@@ -325,17 +492,26 @@ class _ChatPageState extends State<ChatPage> {
   }
 }
 
+// SUGGESTION CHIPS
+
 class _Suggestion extends StatelessWidget {
   final String label;
+
   const _Suggestion(this.label);
 
   @override
   Widget build(BuildContext context) {
     return ActionChip(
-      label: Text(label, style: const TextStyle(fontSize: 11)),
+      label: Text(
+        label,
+        style: const TextStyle(fontSize: 11),
+      ),
+
       onPressed: () {
-        final state = context.findAncestorStateOfType<_ChatPageState>();
-        if (state != null) {
+        final state =
+            context.findAncestorStateOfType<_ChatPageState>();
+
+        if (state != null && !state._loading) {
           state._controller.text = label;
           state._send();
         }
