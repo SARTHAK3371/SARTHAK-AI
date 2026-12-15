@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -274,8 +276,11 @@ class ChatMessage {
   final String text;
   final bool isUser;
   final DateTime? time;
+  // Kept only in memory for this app session; no Firebase Storage required.
+  final Uint8List? imageBytes;
+  final String? imageMimeType;
 
-  ChatMessage(this.text, this.isUser, {this.time});
+  ChatMessage(this.text, this.isUser, {this.time, this.imageBytes, this.imageMimeType});
 }
 
 class ChatRecord {
@@ -342,6 +347,7 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _initializeSpeech() async {
     try {
       _speechAvailable = await _speech.initialize(
+        debugLogging: false,
         onStatus: (status) {
           if (status == 'done' || status == 'notListening') {
             if (mounted) setState(() => _listening = false);
@@ -469,7 +475,8 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   String _chatTitle() {
-    final first = _messages.where((m) => m.isUser).firstOrNull?.text ?? 'नवीन Chat';
+    final first = _messages.where((m) => m.isUser).firstOrNull?.text.trim() ?? '';
+    if (first.isEmpty) return 'Photo Chat';
     return first.length > 34 ? '${first.substring(0, 34)}…' : first;
   }
 
@@ -537,6 +544,103 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _renameChat(ChatRecord record) async {
+    final controller = TextEditingController(text: record.title);
+    final newTitle = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Chat Rename करा'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 60,
+          decoration: const InputDecoration(labelText: 'Chat चे नाव'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('रद्द')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (newTitle == null || newTitle.trim().isEmpty) return;
+    try {
+      await _userCollection.doc(record.id).set({
+        'title': newTitle.trim(),
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) {
+        setState(() {});
+        _showSnack('Chat चे नाव बदलले.');
+      }
+    } catch (e) {
+      _showSnack('नाव बदलता आले नाही: $e');
+    }
+  }
+
+  Future<void> _copyAnswer(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _showSnack('उत्तर Copy झाले.');
+  }
+
+  Future<void> _regenerateAnswer(int answerIndex) async {
+    if (_loading || answerIndex < 0 || answerIndex >= _messages.length) return;
+    var userIndex = answerIndex - 1;
+    while (userIndex >= 0 && !_messages[userIndex].isUser) {
+      userIndex--;
+    }
+    if (userIndex < 0) {
+      _showSnack('या उत्तरासाठी प्रश्न सापडला नाही.');
+      return;
+    }
+    final prompt = _messages[userIndex];
+    if (prompt.imageBytes == null && prompt.text.contains('[Image attached:')) {
+      _showSnack('हा जुना फोटो उपलब्ध नाही. फोटो पुन्हा निवडून प्रश्न पाठवा.');
+      return;
+    }
+    setState(() => _loading = true);
+    _jumpToBottom();
+    try {
+      if (_chat == null) await _initializeAI();
+      if (_chat == null) throw Exception(_setupError ?? 'AI सुरू झाले नाही.');
+      final response = prompt.imageBytes == null
+          ? await _chat!.sendMessage(Content.text(prompt.text))
+          : await _chat!.sendMessage(Content.multi([
+              if (prompt.text.isNotEmpty) TextPart(prompt.text),
+              InlineDataPart(prompt.imageMimeType ?? 'image/jpeg', prompt.imageBytes!),
+            ]));
+      final text = response.text?.trim();
+      if (text == null || text.isEmpty) throw Exception('नवीन उत्तर मिळाले नाही.');
+      if (!mounted) return;
+      final oldAnswer = _messages[answerIndex].text;
+      try {
+        final latest = await _messageCollection
+            .orderBy('created_at', descending: true)
+            .limit(1)
+            .get();
+        if (latest.docs.isNotEmpty &&
+            latest.docs.first.data()['isUser'] != true &&
+            latest.docs.first.data()['text']?.toString() == oldAnswer) {
+          await latest.docs.first.reference.delete();
+        }
+      } catch (e) {
+        debugPrint('Old answer cleanup failed: $e');
+      }
+      setState(() => _messages[answerIndex] = ChatMessage(text, false));
+      await _saveHistory();
+      await _saveCloudMessage(text, false);
+      _showSnack('नवीन उत्तर तयार झाले.');
+    } catch (e) {
+      _showSnack('Regenerate करता आले नाही: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+        _jumpToBottom();
+      }
+    }
+  }
+
   Future<void> _deleteChat(ChatRecord record) async {
     try {
       final messages = await _userCollection.doc(record.id).collection('messages').get();
@@ -577,6 +681,16 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  String _imageMimeType(String? name) {
+    final extension = (name ?? '').split('.').last.toLowerCase();
+    switch (extension) {
+      case 'png': return 'image/png';
+      case 'webp': return 'image/webp';
+      case 'gif': return 'image/gif';
+      default: return 'image/jpeg';
+    }
+  }
+
   Future<void> _toggleVoiceInput() async {
     if (!_speechAvailable) {
       await _initializeSpeech();
@@ -603,6 +717,9 @@ class _ChatPageState extends State<ChatPage> {
       },
       listenFor: const Duration(minutes: 1),
       pauseFor: const Duration(seconds: 4),
+      partialResults: true,
+      cancelOnError: true,
+      listenMode: stt.ListenMode.dictation,
     );
   }
 
@@ -626,17 +743,25 @@ class _ChatPageState extends State<ChatPage> {
     if ((text.isEmpty && imageBytes == null) || _loading) return;
 
     _controller.clear();
+    // Move the selected image into the chat message immediately. This prevents
+    // the same photo from remaining visible in both the composer and chat.
     setState(() {
       _messages.add(ChatMessage(
-        imageBytes == null ? text : '$text\n[Image: ${imageName ?? 'attached'}]',
+        text,
         true,
+        imageBytes: imageBytes,
+        imageMimeType: imageBytes == null ? null : _imageMimeType(imageName),
       ));
       _loading = true;
+      _selectedImagePath = null;
+      _selectedImageBytes = null;
+      _selectedImageName = null;
     });
-    await _saveCloudMessage(
-      imageBytes == null ? text : '$text\n[Image attached: ${imageName ?? 'image'}]',
-      true,
-    );
+
+    final storedText = imageBytes == null
+        ? text
+        : '${text.isEmpty ? '' : '$text\n'}[Image attached: ${imageName ?? 'image'}]';
+    await _saveCloudMessage(storedText, true);
     await _saveHistory();
     _jumpToBottom();
 
@@ -664,18 +789,15 @@ class _ChatPageState extends State<ChatPage> {
 
       final response = imageBytes == null
           ? await _chat!.sendMessage(Content.text(text))
-          : await _chat!.sendMessage(
-              Content.multi([
-                if (text.isNotEmpty) TextPart(text),
-                InlineDataPart('image/jpeg', imageBytes),
-              ]),
-            );
+          : await _chat!.sendMessage(Content.multi([
+              if (text.isNotEmpty) TextPart(text),
+              InlineDataPart(_imageMimeType(imageName), imageBytes),
+            ]));
 
       final answer = response.text?.trim();
       final finalAnswer = (answer == null || answer.isEmpty)
           ? 'मला उत्तर मिळाले नाही. पुन्हा प्रयत्न करा.'
           : answer;
-
       if (!mounted) return;
       setState(() => _messages.add(ChatMessage(finalAnswer, false)));
       await _saveCloudMessage(finalAnswer, false);
@@ -689,12 +811,7 @@ class _ChatPageState extends State<ChatPage> {
       await _saveHistory();
     } finally {
       if (mounted) {
-        setState(() {
-          _loading = false;
-          _selectedImagePath = null;
-          _selectedImageBytes = null;
-          _selectedImageName = null;
-        });
+        setState(() => _loading = false);
         _jumpToBottom();
       }
     }
@@ -705,8 +822,8 @@ class _ChatPageState extends State<ChatPage> {
       if (_scroll.hasClients) {
         _scroll.animateTo(
           _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOut,
+          duration: const Duration(milliseconds: 360),
+          curve: Curves.easeOutCubic,
         );
       }
     });
@@ -768,7 +885,9 @@ class _ChatPageState extends State<ChatPage> {
                 children: [
                   pw.Text(m.isUser ? 'You' : 'SARTHAK AI', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
                   pw.SizedBox(height: 5),
-                  pw.Text(m.text),
+                  pw.Text(m.text.isEmpty && m.imageBytes != null
+                      ? '[Photo attached - session only]'
+                      : m.text),
                 ],
               ),
             )),
@@ -915,52 +1034,89 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _showChatHistory() async {
-    final chats = await _getChats();
+    final chats = (await _getChats()).toList();
     if (!mounted) return;
+    final searchController = TextEditingController();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.of(context).size.height * .75,
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.add_circle_outline),
-                title: const Text('New Chat', style: TextStyle(fontWeight: FontWeight.bold)),
-                onTap: _newChat,
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: chats.isEmpty
-                    ? const Center(child: Text('अजून जुने Chats नाहीत.'))
-                    : ListView.builder(
-                        itemCount: chats.length,
-                        itemBuilder: (context, index) {
-                          final chat = chats[index];
-                          return ListTile(
-                            leading: const Icon(Icons.chat_bubble_outline),
-                            title: Text(chat.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(chat.updatedAt?.toLocal().toString().substring(0, 16) ?? ''),
-                            onTap: () => _openChat(chat),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () async {
-                                Navigator.pop(context);
-                                await _deleteChat(chat);
-                                if (mounted) _showChatHistory();
-                              },
-                            ),
-                          );
-                        },
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final query = searchController.text.trim().toLowerCase();
+          final filtered = chats.where((chat) => chat.title.toLowerCase().contains(query)).toList();
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(context).size.height * .78,
+              child: Column(
+                children: [
+                  const ListTile(
+                    leading: Icon(Icons.history),
+                    title: Text('Chat History', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: TextField(
+                      controller: searchController,
+                      onChanged: (_) => setSheetState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Chat शोधा...',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: searchController.text.isEmpty ? null : IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () { searchController.clear(); setSheetState(() {}); },
+                        ),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
                       ),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.add_circle_outline),
+                    title: const Text('New Chat', style: TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: _newChat,
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? Center(child: Text(query.isEmpty ? 'अजून जुने Chats नाहीत.' : 'या नावाचा Chat सापडला नाही.'))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) {
+                              final chat = filtered[index];
+                              return ListTile(
+                                leading: const Icon(Icons.chat_bubble_outline),
+                                title: Text(chat.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(chat.updatedAt?.toLocal().toString().substring(0, 16) ?? ''),
+                                onTap: () => _openChat(chat),
+                                trailing: PopupMenuButton<String>(
+                                  onSelected: (value) async {
+                                    if (value == 'rename') {
+                                      await _renameChat(chat);
+                                      final refreshed = await _getChats();
+                                      chats..clear()..addAll(refreshed);
+                                      setSheetState(() {});
+                                    } else if (value == 'delete') {
+                                      Navigator.pop(sheetContext);
+                                      await _deleteChat(chat);
+                                      if (mounted) _showChatHistory();
+                                    }
+                                  },
+                                  itemBuilder: (context) => const [
+                                    PopupMenuItem(value: 'rename', child: Text('Rename')),
+                                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
-    );
+    ).whenComplete(searchController.dispose);
   }
 
   @override
@@ -1045,16 +1201,15 @@ class _ChatPageState extends State<ChatPage> {
                 ? _welcomeView(isDark)
                 : ListView.builder(
                     controller: _scroll,
+                    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                    cacheExtent: 800,
                     padding: const EdgeInsets.fromLTRB(13, 14, 13, 18),
                     itemCount: _messages.length + (_loading ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (index == _messages.length) {
                         return const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-                          ),
+                          padding: EdgeInsets.fromLTRB(8, 12, 8, 18),
+                          child: Align(alignment: Alignment.centerLeft, child: _TypingIndicator()),
                         );
                       }
                       return _messageBubble(_messages[index], isDark);
@@ -1173,6 +1328,21 @@ class _ChatPageState extends State<ChatPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (message.imageBytes != null) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(
+                  message.imageBytes!,
+                  width: 230,
+                  height: 190,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stack) => const Padding(
+                    padding: EdgeInsets.all(12), child: Text('फोटो दाखवता आला नाही.'),
+                  ),
+                ),
+              ),
+              if (message.text.isNotEmpty) const SizedBox(height: 8),
+            ],
             if (!message.isUser)
               Row(
                 children: [
@@ -1191,9 +1361,9 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             if (!message.isUser) const SizedBox(height: 5),
-            if (message.isUser)
+            if (message.isUser && message.text.isNotEmpty)
               SelectableText(message.text, style: const TextStyle(color: Colors.white, height: 1.45))
-            else
+            else if (!message.isUser)
               MarkdownBody(
                 data: message.text,
                 selectable: true,
@@ -1210,6 +1380,30 @@ class _ChatPageState extends State<ChatPage> {
                   ),
                 ),
               ),
+            if (!message.isUser) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Copy answer',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: () => _copyAnswer(message.text),
+                    icon: const Icon(Icons.copy_rounded, size: 17),
+                  ),
+                  IconButton(
+                    tooltip: 'Regenerate answer',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: _loading ? null : () => _regenerateAnswer(_messages.indexOf(message)),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -1277,6 +1471,56 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+class _TypingIndicator extends StatefulWidget {
+  const _TypingIndicator();
+
+  @override
+  State<_TypingIndicator> createState() => _TypingIndicatorState();
+}
+
+class _TypingIndicatorState extends State<_TypingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(3, (index) => AnimatedBuilder(
+          animation: _controller,
+          builder: (context, child) {
+            final phase = (_controller.value + index * .22) % 1.0;
+            final scale = .65 + .35 * (1 - (phase - .5).abs() * 2);
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Transform.scale(
+                scale: scale,
+                child: const CircleAvatar(radius: 4, backgroundColor: Color(0xFF91A2FF)),
+              ),
+            );
+          },
+        )),
       ),
     );
   }
