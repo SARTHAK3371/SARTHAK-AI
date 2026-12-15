@@ -88,7 +88,7 @@ class _ChatPageState extends State<ChatPage> {
       }
 
       final model = FirebaseAI.googleAI().generativeModel(
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         systemInstruction: Content.text(
           'You are Sarthak AI, a helpful, respectful assistant. '
           'Reply in the language used by the user. '
