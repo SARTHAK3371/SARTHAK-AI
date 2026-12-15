@@ -27,40 +27,6 @@ jobs:
         run: |
           flutter create --org com.example --project-name sarthak_ai --platforms=android .
 
-      - name: Configure Android Compile SDK 36
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          app = Path("android/app/build.gradle.kts")
-
-          if not app.exists():
-              raise SystemExit("ERROR: build.gradle.kts not found")
-
-          content = app.read_text()
-
-          pattern = r'(?m)^(\s*)compileSdk\s*=.*$'
-
-          updated, count = re.subn(
-              pattern,
-              r'\g<1>compileSdk = 36',
-              content,
-              count=1
-          )
-
-          if count == 0:
-              raise SystemExit("ERROR: compileSdk declaration not found")
-
-          app.write_text(updated)
-
-          print("SUCCESS: compileSdk set to 36")
-
-          for line in updated.splitlines():
-              if "compileSdk" in line:
-                  print(line)
-          PY
-
       - name: Configure Firebase JSON
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -68,7 +34,6 @@ jobs:
           test -n "$GOOGLE_SERVICES_JSON"
           mkdir -p android/app
           printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-
           python3 -c "import json; json.load(open('android/app/google-services.json')); print('Firebase JSON valid')"
 
       - name: Configure Google Services Plugin
@@ -89,8 +54,7 @@ jobs:
               s = re.sub(
                   r'plugins\s*\{',
                   lambda m: m.group(0) + '\n    id("com.google.gms.google-services") version "4.4.2" apply false',
-                  s,
-                  count=1
+                  s, count=1
               )
               settings.write_text(s)
 
@@ -100,29 +64,81 @@ jobs:
               a = re.sub(
                   r'plugins\s*\{',
                   lambda m: m.group(0) + '\n    id("com.google.gms.google-services")',
-                  a,
-                  count=1
+                  a, count=1
               )
               app.write_text(a)
 
           print("Google Services configured")
           PY
 
-      - name: Verify Android Configuration
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Fix All Android Compile SDK Versions
         run: |
-          echo "Checking compileSdk..."
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          def update_sdk(path):
+              content = path.read_text()
+
+              pattern = r'(?m)^(\s*)(compileSdkVersion|compileSdk)\s*(?:=\s*)?.*$'
+
+              def replace(match):
+                  indent, key = match.groups()
+                  if path.suffix == ".kts":
+                      return indent + "compileSdk = 36"
+                  return indent + key + " 36"
+
+              updated, count = re.subn(pattern, replace, content, count=1)
+
+              if count == 0:
+                  raise SystemExit(f"compileSdk not found in {path}")
+
+              path.write_text(updated)
+              print(f"Updated: {path}")
+
+          # Main Android application
+          app = Path("android/app/build.gradle.kts")
+          if not app.exists():
+              raise SystemExit("App Gradle file missing")
+
+          update_sdk(app)
+
+          # Flutter plugin Android files
+          cache = Path.home() / ".pub-cache/hosted/pub.dev"
+
+          plugin_names = [
+              "file_picker",
+              "flutter_plugin_android_lifecycle"
+          ]
+
+          for name in plugin_names:
+              matches = list(cache.glob(name + "-*/android/build.gradle"))
+              matches += list(cache.glob(name + "-*/android/build.gradle.kts"))
+
+              if not matches:
+                  raise SystemExit(f"Android Gradle file not found for {name}")
+
+              for path in matches:
+                  update_sdk(path)
+
+          print("All required Android SDK versions updated to 36")
+          PY
+
+      - name: Verify Android SDK and Package
+        run: |
+          echo "Checking app SDK..."
           grep -n "compileSdk" android/app/build.gradle.kts
 
-          echo "Checking applicationId..."
+          echo "Checking package..."
           grep -n "applicationId" android/app/build.gradle.kts
 
           grep -q 'compileSdk = 36' android/app/build.gradle.kts
           grep -q 'applicationId = "com.example.sarthak_ai"' android/app/build.gradle.kts
 
-          echo "Android configuration verified"
-
-      - name: Install Dependencies
-        run: flutter pub get
+          echo "Configuration verified"
 
       - name: Build Release APK
         run: flutter build apk --release
