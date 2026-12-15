@@ -1,5 +1,5 @@
 name: sarthak_ai
-description: Sarthak AI - Android AI assistant starter
+description: Sarthak AI - Personal AI Assistant
 publish_to: "none"
 version: 1.0.0+1
 
@@ -9,10 +9,16 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+
   cupertino_icons: ^1.0.8
+
   firebase_core: ^3.15.2
   firebase_ai: ^2.2.1
   firebase_app_check: ^0.3.2+10
+
+  firebase_auth: ^5.7.0
+  cloud_firestore: ^5.6.12
+
   shared_preferences: ^2.5.3
 
 dev_dependencies:
