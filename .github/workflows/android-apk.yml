@@ -24,6 +24,31 @@ jobs:
         run: |
           flutter create --org com.example --project-name sarthak_ai --platforms=android .
 
+      - name: Fix Android Compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          app = Path("android/app/build.gradle.kts")
+          if not app.exists():
+              raise SystemExit("Android Gradle file not found")
+
+          content = app.read_text()
+          updated, count = re.subn(
+              r'(?m)^(\s*)compileSdk\s*=\s*.*$',
+              r'\g<1>compileSdk = 36',
+              content,
+              count=1
+          )
+
+          if count == 0:
+              raise SystemExit("compileSdk line not found")
+
+          app.write_text(updated)
+          print("compileSdk successfully set to 36")
+          PY
+
       - name: Configure Firebase JSON
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
