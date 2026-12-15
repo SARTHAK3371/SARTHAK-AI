@@ -760,7 +760,7 @@ class _ChatPageState extends State<ChatPage> {
               margin: const pw.EdgeInsets.only(bottom: 12),
               padding: const pw.EdgeInsets.all(10),
               decoration: pw.BoxDecoration(
-                border: pw.Border.all(color: PdfColor(0.8, 0.8, 0.8)),
+                border: pw.Border.all(color: pw.PdfColor(0.8, 0.8, 0.8)),
                 borderRadius: pw.BorderRadius.circular(8),
               ),
               child: pw.Column(
