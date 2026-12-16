@@ -216,7 +216,256 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     const SizedBox(height: 7),
                     const Text('Your personal AI companion', style: TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 38),
+                    const SizedBox(height: 13),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(30),
+                        border: Border.all(color: Colors.white.withValues(alpha: .13)),
+                      ),
+                      child: const Text('✦  SMART  •  CREATIVE  •  PERSONAL', style: TextStyle(color: Color(0xFFBFC9FF), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+                    ),
+                    const SizedBox(height: 30),
+                    Container(
+                      padding: const EdgeInsets.all(19),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: .075),
+                        borderRadius: BorderRadius.circular(25),
+                        border: Border.all(color: Colors.white.withValues(alpha: .16)),
+                        boxShadow: [
+                          BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 28, offset: const Offset(0, 12)),
+                        ],
+                      ),
+                      child: Column(
+                        children: [
+                      TextField(
+                        controller: _email,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email',
+                          prefixIcon: Icon(Icons.email_outlined),
+                          filled: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _password,
+                        obscureText: _hidePassword,
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          filled: true,
+                          border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(() => _hidePassword = !_hidePassword),
+                            icon: Icon(_hidePassword ? Icons.visibility : Icons.visibility_off),
+                          ),
+                        ),
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                      ],
+                      const SizedBox(height: 22),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 54,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF7186FF),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          ),
+                          onPressed: _loading ? null : _login,
+                          child: _loading
+                              ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('LOGIN', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () => Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (_) => const ForgotPasswordPage()),
+                                    ),
+                            child: const Text('Forgot Password?'),
+                          ),
+                          const Text('  |  ', style: TextStyle(color: Colors.white54)),
+                          TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () => Navigator.of(context).push(
+                                      MaterialPageRoute(builder: (_) => const RegistrationPage()),
+                                    ),
+                            child: const Text('Create Account'),
+                          ),
+                        ],
+                      ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class RegistrationPage extends StatefulWidget {
+  const RegistrationPage({super.key});
+
+  @override
+  State<RegistrationPage> createState() => _RegistrationPageState();
+}
+
+class _RegistrationPageState extends State<RegistrationPage> {
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
+  bool _loading = false;
+  bool _hidePassword = true;
+  String? _error;
+
+  Future<void> _register() async {
+    final name = _name.text.trim();
+    final email = _email.text.trim();
+    final password = _password.text;
+    final confirmPassword = _confirmPassword.text;
+
+    if (name.isEmpty || email.isEmpty || password.isEmpty || confirmPassword.isEmpty) {
+      setState(() => _error = 'कृपया सर्व माहिती भरा.');
+      return;
+    }
+    if (!email.contains('@') || !email.contains('.')) {
+      setState(() => _error = 'योग्य Email Address टाका.');
+      return;
+    }
+    if (password.length < 6) {
+      setState(() => _error = 'Password किमान 6 अक्षरांचा असावा.');
+      return;
+    }
+    if (password != confirmPassword) {
+      setState(() => _error = 'दोन्ही Password जुळत नाहीत.');
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      await credential.user?.updateDisplayName(name);
+      if (credential.user != null) {
+        await FirebaseFirestore.instance.collection('users').doc(credential.user!.uid).set({
+          'name': name,
+          'email': email,
+          'created_at': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+      // Firebase Auth state listener automatically opens ChatPage after registration.
+    } on FirebaseAuthException catch (e) {
+      String message;
+      switch (e.code) {
+        case 'email-already-in-use':
+          message = 'हा Email आधीपासून नोंदणीकृत आहे.';
+          break;
+        case 'invalid-email':
+          message = 'Email Address योग्य नाही.';
+          break;
+        case 'weak-password':
+          message = 'Password अधिक मजबूत ठेवा.';
+          break;
+        case 'network-request-failed':
+          message = 'Internet Connection तपासा.';
+          break;
+        default:
+          message = e.message ?? 'Registration करता आले नाही.';
+      }
+      if (mounted) setState(() => _error = message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Registration Error: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _password.dispose();
+    _confirmPassword.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Create Account'),
+        backgroundColor: const Color(0xFF111A35),
+        foregroundColor: Colors.white,
+      ),
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111A35), Color(0xFF202D55), Color(0xFF0B1020)],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 430),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(Icons.person_add_alt_1, size: 64, color: Color(0xFF91A2FF)),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Join SARTHAK AI',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'तुमचे नवीन Account तयार करा',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 28),
+                    TextField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Full Name',
+                        prefixIcon: Icon(Icons.person_outline),
+                        filled: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     TextField(
                       controller: _email,
                       keyboardType: TextInputType.emailAddress,
@@ -232,7 +481,7 @@ class _LoginPageState extends State<LoginPage> {
                       controller: _password,
                       obscureText: _hidePassword,
                       decoration: InputDecoration(
-                        labelText: 'Password',
+                        labelText: 'Password (minimum 6 characters)',
                         prefixIcon: const Icon(Icons.lock_outline),
                         filled: true,
                         border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
@@ -242,23 +491,33 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _confirmPassword,
+                      obscureText: _hidePassword,
+                      decoration: const InputDecoration(
+                        labelText: 'Confirm Password',
+                        prefixIcon: Icon(Icons.lock_reset_outlined),
+                        filled: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+                      ),
+                    ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
                       Text(_error!, style: const TextStyle(color: Colors.redAccent)),
                     ],
                     const SizedBox(height: 22),
                     SizedBox(
-                      width: double.infinity,
                       height: 54,
                       child: FilledButton(
+                        onPressed: _loading ? null : _register,
                         style: FilledButton.styleFrom(
                           backgroundColor: const Color(0xFF7186FF),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                         ),
-                        onPressed: _loading ? null : _login,
                         child: _loading
                             ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('LOGIN', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
+                            : const Text('CREATE ACCOUNT', style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
                     ),
                   ],
@@ -271,6 +530,137 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 }
+
+class ForgotPasswordPage extends StatefulWidget {
+  const ForgotPasswordPage({super.key});
+
+  @override
+  State<ForgotPasswordPage> createState() => _ForgotPasswordPageState();
+}
+
+class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
+  final _email = TextEditingController();
+  bool _loading = false;
+  String? _error;
+  String? _success;
+
+  Future<void> _sendResetEmail() async {
+    final email = _email.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _error = 'योग्य Email Address टाका.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+      _success = null;
+    });
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) {
+        setState(() => _success = 'Password Reset Link तुमच्या Email वर पाठवली आहे. Inbox आणि Spam तपासा.');
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) {
+        setState(() => _error = e.message ?? 'Reset Email पाठवता आली नाही.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Forgot Password'),
+        backgroundColor: const Color(0xFF111A35),
+        foregroundColor: Colors.white,
+      ),
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111A35), Color(0xFF202D55), Color(0xFF0B1020)],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 430),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(Icons.mark_email_read_outlined, size: 64, color: Color(0xFF91A2FF)),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Reset your password',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'तुमच्या Account शी जोडलेला Email टाका. आम्ही Password Reset Link पाठवू.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, height: 1.5),
+                    ),
+                    const SizedBox(height: 28),
+                    TextField(
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(
+                        labelText: 'Registered Email',
+                        prefixIcon: Icon(Icons.email_outlined),
+                        filled: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                    ],
+                    if (_success != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_success!, style: const TextStyle(color: Colors.lightGreenAccent, height: 1.4)),
+                    ],
+                    const SizedBox(height: 22),
+                    SizedBox(
+                      height: 54,
+                      child: FilledButton(
+                        onPressed: _loading ? null : _sendResetEmail,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF7186FF),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        ),
+                        child: _loading
+                            ? const SizedBox(height: 22, width: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('SEND RESET LINK', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 
 class ChatMessage {
   final String text;
@@ -324,6 +714,8 @@ class _ChatPageState extends State<ChatPage> {
   bool _speechAvailable = false;
   bool _listening = false;
   bool _speaking = false;
+  bool _liveVoiceMode = false;
+  bool _voiceReplyRequested = false;
   String? _setupError;
 
   CollectionReference<Map<String, dynamic>> get _userCollection =>
@@ -372,7 +764,14 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) setState(() => _speaking = true);
     });
     _tts.setCompletionHandler(() {
-      if (mounted) setState(() => _speaking = false);
+      if (mounted) {
+        setState(() => _speaking = false);
+        if (_liveVoiceMode && !_loading) {
+          Future.delayed(const Duration(milliseconds: 450), () {
+            if (mounted && _liveVoiceMode && !_loading) _listenForLiveVoice();
+          });
+        }
+      }
     });
     _tts.setErrorHandler((message) {
       if (mounted) setState(() => _speaking = false);
@@ -704,10 +1103,14 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) setState(() => _listening = false);
       return;
     }
-    setState(() => _listening = true);
+    setState(() {
+      _listening = true;
+      _voiceReplyRequested = false;
+    });
     await _speech.listen(
       onResult: (result) {
         if (!mounted) return;
+        if (result.finalResult) _voiceReplyRequested = true;
         setState(() {
           _controller.text = result.recognizedWords;
           _controller.selection = TextSelection.fromPosition(
@@ -721,6 +1124,123 @@ class _ChatPageState extends State<ChatPage> {
       cancelOnError: true,
       listenMode: stt.ListenMode.dictation,
     );
+  }
+
+  Future<void> _toggleLiveVoice() async {
+    if (_liveVoiceMode) {
+      setState(() {
+        _liveVoiceMode = false;
+        _listening = false;
+      });
+      await _speech.stop();
+      await _tts.stop();
+      _showSnack('Live Voice बंद केले.');
+      return;
+    }
+    if (!_speechAvailable) await _initializeSpeech();
+    if (!_speechAvailable) {
+      _showSnack('या डिव्हाइसवर Voice Recognition उपलब्ध नाही.');
+      return;
+    }
+    setState(() => _liveVoiceMode = true);
+    _showSnack('Live Voice सुरू. बोला; SARTHAK AI उत्तर देईल.');
+    await _listenForLiveVoice();
+  }
+
+  Future<void> _listenForLiveVoice() async {
+    if (!_liveVoiceMode || _loading || _speaking) return;
+    if (!_speechAvailable) await _initializeSpeech();
+    if (!_speechAvailable || !_liveVoiceMode || !mounted) return;
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (!mounted || !_liveVoiceMode) return;
+          if (result.finalResult) {
+            final spoken = result.recognizedWords.trim();
+            if (spoken.isNotEmpty && !_loading) {
+              setState(() {
+                _listening = false;
+                _controller.text = spoken;
+              });
+              _speech.stop();
+              _send();
+            }
+          } else {
+            setState(() {
+              _listening = true;
+              _controller.text = result.recognizedWords;
+            });
+          }
+        },
+        listenFor: const Duration(seconds: 45),
+        pauseFor: const Duration(seconds: 3),
+        partialResults: true,
+        cancelOnError: true,
+        listenMode: stt.ListenMode.dictation,
+      );
+      if (mounted && _liveVoiceMode) setState(() => _listening = true);
+    } catch (e) {
+      if (mounted) setState(() => _listening = false);
+      debugPrint('Live voice listen error: $e');
+    }
+  }
+
+  Future<void> _editLastQuestion() async {
+    if (_loading) return;
+    final index = _messages.lastIndexWhere((message) => message.isUser);
+    if (index < 0) return;
+    final original = _messages[index];
+    if (original.imageBytes != null || original.text.contains('[Image attached:')) {
+      _showSnack('फोटो असलेला जुना प्रश्न Edit करण्यासाठी फोटो पुन्हा जोडावा लागेल.');
+      return;
+    }
+    final editController = TextEditingController(text: original.text);
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('प्रश्न Edit करा'),
+        content: TextField(
+          controller: editController,
+          autofocus: true,
+          minLines: 2,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            hintText: 'तुमचा प्रश्न बदला...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, editController.text.trim()), child: const Text('Save & Ask')),
+        ],
+      ),
+    );
+    editController.dispose();
+    if (edited == null || edited.isEmpty || !mounted) return;
+
+    try {
+      final snapshot = await _messageCollection.orderBy('created_at').get();
+      final userDocs = snapshot.docs.where((doc) => doc.data()['isUser'] == true).toList();
+      if (userDocs.isNotEmpty) {
+        final lastUserDoc = userDocs.last;
+        final lastUserIndex = snapshot.docs.indexWhere((doc) => doc.id == lastUserDoc.id);
+        final batch = FirebaseFirestore.instance.batch();
+        for (var i = lastUserIndex; i < snapshot.docs.length; i++) {
+          batch.delete(snapshot.docs[i].reference);
+        }
+        await batch.commit();
+      }
+      setState(() {
+        _messages.removeRange(index, _messages.length);
+        _controller.text = edited;
+        _chat = null;
+      });
+      await _saveHistory();
+      await _initializeAI();
+      await _send();
+    } catch (e) {
+      _showSnack('प्रश्न Edit करता आला नाही: $e');
+    }
   }
 
   Future<void> _speak(String text) async {
@@ -813,6 +1333,11 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) {
         setState(() => _loading = false);
         _jumpToBottom();
+        if (_messages.isNotEmpty && !_messages.last.isUser && (_voiceReplyRequested || _liveVoiceMode)) {
+          final reply = _messages.last.text;
+          _voiceReplyRequested = false;
+          await _tts.speak(reply);
+        }
       }
     }
   }
@@ -1185,6 +1710,25 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Column(
         children: [
+          if (_liveVoiceMode)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+              decoration: BoxDecoration(
+                color: Colors.green.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.green.withValues(alpha: .3)),
+              ),
+              child: Row(
+                children: [
+                  Icon(_speaking ? Icons.volume_up_rounded : (_listening ? Icons.graphic_eq_rounded : Icons.hearing_rounded), color: Colors.greenAccent, size: 19),
+                  const SizedBox(width: 9),
+                  Expanded(child: Text(_speaking ? 'SARTHAK AI बोलत आहे...' : (_listening ? 'मी ऐकत आहे... बोला' : 'Live Voice सुरू आहे'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                  TextButton(onPressed: _toggleLiveVoice, child: const Text('STOP')),
+                ],
+              ),
+            ),
           if (_setupError != null)
             Container(
               width: double.infinity,
@@ -1361,9 +1905,19 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             if (!message.isUser) const SizedBox(height: 5),
-            if (message.isUser && message.text.isNotEmpty)
-              SelectableText(message.text, style: const TextStyle(color: Colors.white, height: 1.45))
-            else if (!message.isUser)
+            if (message.isUser && message.text.isNotEmpty) ...[
+              SelectableText(message.text, style: const TextStyle(color: Colors.white, height: 1.45)),
+              if (_messages.lastIndexWhere((item) => item.isUser) == _messages.indexOf(message))
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _loading ? null : _editLastQuestion,
+                    style: TextButton.styleFrom(foregroundColor: Colors.white70, visualDensity: VisualDensity.compact),
+                    icon: const Icon(Icons.edit_outlined, size: 15),
+                    label: const Text('Edit question', style: TextStyle(fontSize: 11)),
+                  ),
+                ),
+            ] else if (!message.isUser)
               MarkdownBody(
                 data: message.text,
                 selectable: true,
@@ -1451,6 +2005,12 @@ class _ChatPageState extends State<ChatPage> {
                   onPressed: _loading ? null : _toggleVoiceInput,
                   color: _listening ? Colors.redAccent : null,
                   icon: Icon(_listening ? Icons.mic : Icons.mic_none_rounded),
+                ),
+                IconButton(
+                  tooltip: _liveVoiceMode ? 'Stop Live Voice' : 'Start Live Voice',
+                  onPressed: _loading ? null : _toggleLiveVoice,
+                  color: _liveVoiceMode ? Colors.greenAccent : null,
+                  icon: Icon(_liveVoiceMode ? Icons.graphic_eq_rounded : Icons.record_voice_over_rounded),
                 ),
                 Container(
                   decoration: const BoxDecoration(
