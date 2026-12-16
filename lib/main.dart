@@ -16,6 +16,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:pdf/pdf.dart' as pdf;
+import 'package:pdf_multilingual/pdf_multilingual.dart';
 import 'package:printing/printing.dart';
 
 Future<void> main() async {
@@ -1390,38 +1392,96 @@ class _ChatPageState extends State<ChatPage> {
       _showSnack('PDF तयार करण्यासाठी Chat रिकामा आहे.');
       return;
     }
+
     try {
-      final doc = pw.Document();
+      Future<Uint8List> loadPdfFont(String path) async {
+        final data = await rootBundle.load(path);
+        return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      }
+
+      // Fonts are downloaded by the GitHub Actions workflow into assets/fonts.
+      // Noto fonts provide broad script coverage; pdf_multilingual shapes text.
+      final devanagari = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSansDevanagari-Regular.ttf'),
+      );
+      final latin = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSans-Regular.ttf'),
+      );
+      final arabic = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSansArabic-Regular.ttf'),
+      );
+      final tamil = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSansTamil-Regular.ttf'),
+      );
+      final bengali = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSansBengali-Regular.ttf'),
+      );
+      final thai = MultilingualFont(
+        await loadPdfFont('assets/fonts/NotoSansThai-Regular.ttf'),
+      );
+
+      final doc = pw.Document(
+        theme: MultilingualTheme.withFonts(
+          base: devanagari,
+          fallback: [latin, arabic, tamil, bengali, thai],
+        ),
+      );
+
       doc.addPage(
         pw.MultiPage(
+          margin: const pw.EdgeInsets.all(32),
+          pageFormat: pdf.PdfPageFormat.a4,
           build: (context) => [
-            pw.Header(level: 0, child: pw.Text('SARTHAK AI - Chat Export')),
-            pw.Text('Exported: ${DateTime.now()}'),
+            pw.Header(
+              level: 0,
+              child: MlText(
+                'SARTHAK AI - Chat Export',
+                style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+              ),
+            ),
+            MlText(
+              'Exported: ${DateTime.now()}',
+              style: const pw.TextStyle(fontSize: 9),
+            ),
             pw.SizedBox(height: 16),
             ..._messages.map((m) => pw.Container(
-              margin: const pw.EdgeInsets.only(bottom: 12),
-              padding: const pw.EdgeInsets.all(10),
-              decoration: pw.BoxDecoration(
-                border: pw.Border.all(),
-                borderRadius: pw.BorderRadius.circular(8),
-              ),
-              child: pw.Column(
-                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Text(m.isUser ? 'You' : 'SARTHAK AI', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                  pw.SizedBox(height: 5),
-                  pw.Text(m.text.isEmpty && m.imageBytes != null
-                      ? '[Photo attached - session only]'
-                      : m.text),
-                ],
-              ),
-            )),
+                  margin: const pw.EdgeInsets.only(bottom: 12),
+                  padding: const pw.EdgeInsets.all(10),
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border.all(color: pdf.PdfColors.grey400),
+                    borderRadius: pw.BorderRadius.circular(8),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      MlText(
+                        m.isUser ? 'You' : 'SARTHAK AI',
+                        style: pw.TextStyle(
+                          fontSize: 11,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                      pw.SizedBox(height: 5),
+                      MlText(
+                        m.text.isEmpty && m.imageBytes != null
+                            ? '[Photo attached - session only]'
+                            : m.text,
+                        style: const pw.TextStyle(fontSize: 10, lineSpacing: 2),
+                      ),
+                    ],
+                  ),
+                )),
           ],
         ),
       );
-      await Printing.sharePdf(bytes: await doc.save(), filename: 'sarthak_ai_chat.pdf');
+
+      await Printing.sharePdf(
+        bytes: await doc.save(),
+        filename: 'sarthak_ai_chat.pdf',
+      );
     } catch (e) {
-      _showSnack('PDF तयार करता आला नाही: $e');
+      debugPrint('Multilingual PDF export error: $e');
+      _showSnack('PDF तयार करता आला नाही. Font files उपलब्ध आहेत का तपासा: $e');
     }
   }
 
