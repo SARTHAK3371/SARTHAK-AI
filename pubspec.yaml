@@ -4,7 +4,7 @@ publish_to: "none"
 version: 1.0.0+2
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
+  sdk: ">=3.12.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -26,8 +26,9 @@ dependencies:
   file_picker: ^8.1.7
   image_picker: ^1.1.2
 
-  # PDF Create and Print
-  pdf: ^3.11.3
+  # Multilingual PDF and Text Shaping
+  pdf: ^3.13.1
+  pdf_multilingual: ^0.1.1
   printing: ^5.12.0
 
   # Voice Assistant
@@ -51,3 +52,4 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  
