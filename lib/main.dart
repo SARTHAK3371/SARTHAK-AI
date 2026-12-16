@@ -718,8 +718,15 @@ class _ChatPageState extends State<ChatPage> {
   bool _speaking = false;
   bool _liveVoiceMode = false;
   bool _voiceReplyRequested = false;
+  final ValueNotifier<VoiceUiState> _voiceUiVersion = ValueNotifier<VoiceUiState>(const VoiceUiState());
   String _voiceLocale = 'mr_IN';
+  double _voiceVolume = 1.0;
+  double _voiceSpeed = 0.48;
   String? _setupError;
+
+  void _notifyVoiceUi() {
+    _voiceUiVersion.value = VoiceUiState(listening: _listening, speaking: _speaking, live: _liveVoiceMode, loading: _loading);
+  }
 
   CollectionReference<Map<String, dynamic>> get _userCollection =>
       FirebaseFirestore.instance.collection('users').doc(widget.user.uid).collection('chats');
@@ -746,10 +753,12 @@ class _ChatPageState extends State<ChatPage> {
         onStatus: (status) {
           if (status == 'done' || status == 'notListening') {
             if (mounted) setState(() => _listening = false);
+            _notifyVoiceUi();
           }
         },
         onError: (error) {
           if (mounted) setState(() => _listening = false);
+          _notifyVoiceUi();
           _showSnack('Voice input: ${error.errorMsg}');
         },
       );
@@ -760,6 +769,18 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   String get _ttsLanguage => _voiceLocale == 'hi_IN' ? 'hi-IN' : (_voiceLocale == 'en_US' ? 'en-US' : 'mr-IN');
+
+  Future<void> _setVoiceVolume(double value) async {
+    _voiceVolume = value.clamp(0.0, 1.0);
+    await _tts.setVolume(_voiceVolume);
+    _notifyVoiceUi();
+  }
+
+  Future<void> _setVoiceSpeed(double value) async {
+    _voiceSpeed = value.clamp(0.25, 0.65);
+    await _tts.setSpeechRate(_voiceSpeed);
+    _notifyVoiceUi();
+  }
 
   Future<void> _setVoiceLanguage(String locale) async {
     setState(() => _voiceLocale = locale);
@@ -775,18 +796,43 @@ class _ChatPageState extends State<ChatPage> {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => SarthakVoiceScreen(
         locale: _voiceLocale,
-        listening: _listening,
-        speaking: _speaking,
-        live: _liveVoiceMode,
-        loading: _loading,
+        voiceVolume: _voiceVolume,
+        voiceSpeed: _voiceSpeed,
+        voiceState: _voiceUiVersion,
         onLocaleChanged: _setVoiceLanguage,
-        onTapSpeak: _toggleVoiceInput,
+        onVolumeChanged: _setVoiceVolume,
+        onSpeedChanged: _setVoiceSpeed,
         onLiveToggle: _toggleLiveVoice,
-        onStop: () async { await _speech.stop(); await _tts.stop(); if (mounted) setState(() { _listening = false; _speaking = false; _liveVoiceMode = false; }); },
-        onPause: () async { await _tts.pause(); },
-        onResume: () async { await _tts.speak(_messages.isNotEmpty ? _messages.last.text : ''); },
+        onStop: _stopVoiceSession,
+        onPause: _pauseVoiceSession,
+        onResume: _resumeVoiceSession,
       ),
     ));
+  }
+
+  Future<void> _stopVoiceSession() async {
+    if (mounted) setState(() { _liveVoiceMode = false; _listening = false; _speaking = false; });
+    _notifyVoiceUi();
+    await _speech.stop();
+    await _tts.stop();
+    if (mounted) _showSnack('Voice पूर्णपणे बंद केले.');
+  }
+
+  Future<void> _pauseVoiceSession() async {
+    if (mounted) setState(() { _liveVoiceMode = false; _listening = false; });
+    _notifyVoiceUi();
+    await _speech.stop();
+    // Pause the session without replaying the previous AI answer on Continue.
+    await _tts.stop();
+    if (mounted) _showSnack('Voice थांबवले. Continue दाबून पुन्हा सुरू करा.');
+  }
+
+  Future<void> _resumeVoiceSession() async {
+    if (!_speechAvailable) await _initializeSpeech();
+    if (!_speechAvailable) { _showSnack('Speech Recognition उपलब्ध नाही.'); return; }
+    if (mounted) setState(() { _liveVoiceMode = true; _speaking = false; });
+    _notifyVoiceUi();
+    await _listenForLiveVoice();
   }
 
   Future<void> _initializeTts() async {
@@ -796,10 +842,12 @@ class _ChatPageState extends State<ChatPage> {
     await _tts.setPitch(1.0);
     _tts.setStartHandler(() {
       if (mounted) setState(() => _speaking = true);
+      _notifyVoiceUi();
     });
     _tts.setCompletionHandler(() {
       if (mounted) {
         setState(() => _speaking = false);
+        _notifyVoiceUi();
         if (_liveVoiceMode && !_loading) {
           Future.delayed(const Duration(milliseconds: 450), () {
             if (mounted && _liveVoiceMode && !_loading) _listenForLiveVoice();
@@ -809,6 +857,7 @@ class _ChatPageState extends State<ChatPage> {
     });
     _tts.setErrorHandler((message) {
       if (mounted) setState(() => _speaking = false);
+      _notifyVoiceUi();
     });
   }
 
@@ -1069,6 +1118,7 @@ class _ChatPageState extends State<ChatPage> {
     } finally {
       if (mounted) {
         setState(() => _loading = false);
+        _notifyVoiceUi();
         _jumpToBottom();
       }
     }
@@ -1141,6 +1191,7 @@ class _ChatPageState extends State<ChatPage> {
       _listening = true;
       _voiceReplyRequested = false;
     });
+    _notifyVoiceUi();
     await _speech.listen(
       localeId: _voiceLocale,
       onResult: (result) {
@@ -1167,6 +1218,7 @@ class _ChatPageState extends State<ChatPage> {
         _liveVoiceMode = false;
         _listening = false;
       });
+      _notifyVoiceUi();
       await _speech.stop();
       await _tts.stop();
       _showSnack('Live Voice बंद केले.');
@@ -1178,6 +1230,7 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
     setState(() => _liveVoiceMode = true);
+    _notifyVoiceUi();
     _showSnack('Live Voice सुरू. बोला; SARTHAK AI उत्तर देईल.');
     await _listenForLiveVoice();
   }
@@ -1199,6 +1252,7 @@ class _ChatPageState extends State<ChatPage> {
                 _controller.text = spoken;
               });
               _speech.stop();
+              _notifyVoiceUi();
               _send();
             }
           } else {
@@ -1206,6 +1260,7 @@ class _ChatPageState extends State<ChatPage> {
               _listening = true;
               _controller.text = result.recognizedWords;
             });
+            _notifyVoiceUi();
           }
         },
         listenFor: const Duration(seconds: 45),
@@ -1215,6 +1270,7 @@ class _ChatPageState extends State<ChatPage> {
         listenMode: stt.ListenMode.dictation,
       );
       if (mounted && _liveVoiceMode) setState(() => _listening = true);
+      _notifyVoiceUi();
     } catch (e) {
       if (mounted) setState(() => _listening = false);
       debugPrint('Live voice listen error: $e');
@@ -1313,6 +1369,7 @@ class _ChatPageState extends State<ChatPage> {
       _selectedImageBytes = null;
       _selectedImageName = null;
     });
+    _notifyVoiceUi();
 
     final storedText = imageBytes == null
         ? text
@@ -1368,6 +1425,7 @@ class _ChatPageState extends State<ChatPage> {
     } finally {
       if (mounted) {
         setState(() => _loading = false);
+        _notifyVoiceUi();
         _jumpToBottom();
         if (_messages.isNotEmpty && !_messages.last.isUser && (_voiceReplyRequested || _liveVoiceMode)) {
           final reply = _messages.last.text;
@@ -1744,6 +1802,7 @@ class _ChatPageState extends State<ChatPage> {
     _scroll.dispose();
     _speech.stop();
     _tts.stop();
+    _voiceUiVersion.dispose();
     super.dispose();
   }
 
@@ -2186,35 +2245,100 @@ class _TypingIndicatorState extends State<_TypingIndicator>
 }
 
 
+class VoiceUiState {
+  final bool listening, speaking, live, loading;
+  const VoiceUiState({this.listening = false, this.speaking = false, this.live = false, this.loading = false});
+}
+
 class SarthakVoiceScreen extends StatefulWidget {
   final String locale;
-  final bool listening, speaking, live, loading;
+  final double voiceVolume, voiceSpeed;
+  final ValueListenable<VoiceUiState> voiceState;
   final Future<void> Function(String) onLocaleChanged;
-  final Future<void> Function() onTapSpeak, onLiveToggle, onStop, onPause, onResume;
-  const SarthakVoiceScreen({super.key, required this.locale, required this.listening, required this.speaking, required this.live, required this.loading, required this.onLocaleChanged, required this.onTapSpeak, required this.onLiveToggle, required this.onStop, required this.onPause, required this.onResume});
+  final Future<void> Function(double) onVolumeChanged, onSpeedChanged;
+  final Future<void> Function() onLiveToggle, onStop, onPause, onResume;
+  const SarthakVoiceScreen({super.key, required this.locale, required this.voiceVolume, required this.voiceSpeed, required this.voiceState, required this.onLocaleChanged, required this.onVolumeChanged, required this.onSpeedChanged, required this.onLiveToggle, required this.onStop, required this.onPause, required this.onResume});
   @override State<SarthakVoiceScreen> createState() => _SarthakVoiceScreenState();
 }
 
 class _SarthakVoiceScreenState extends State<SarthakVoiceScreen> {
-  @override Widget build(BuildContext context) {
-    final active = widget.listening || widget.speaking || widget.live;
-    final label = widget.speaking ? 'SARTHAK AI बोलत आहे' : widget.loading ? 'विचार करत आहे...' : widget.listening ? 'मी ऐकत आहे... बोला' : widget.live ? 'Live Voice सुरू आहे' : 'बोलण्यासाठी तयार';
-    return Scaffold(
-      backgroundColor: const Color(0xFF0B1020),
-      appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: Colors.white, title: const Text('SARTHAK AI Voice')),
-      body: SafeArea(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Column(children: [const SizedBox(height: 20), const Text('तुमच्या AI शी बोला', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)), const SizedBox(height: 12), Text(label, style: const TextStyle(color: Colors.white70, fontSize: 16)), const SizedBox(height: 34),
-          AnimatedContainer(duration: const Duration(milliseconds: 450), width: active ? 210 : 180, height: active ? 210 : 180, decoration: BoxDecoration(shape: BoxShape.circle, gradient: const RadialGradient(colors: [Color(0xFF91A2FF), Color(0xFF6857D9), Color(0xFF171F33)]), boxShadow: [BoxShadow(color: const Color(0xFF7186FF).withOpacity(active ? .55 : .22), blurRadius: active ? 55 : 28, spreadRadius: active ? 10 : 2)]), child: Icon(widget.speaking ? Icons.volume_up_rounded : widget.listening ? Icons.graphic_eq_rounded : Icons.auto_awesome, color: Colors.white, size: 72)),
-          const SizedBox(height: 30), DropdownButtonFormField<String>(value: widget.locale, dropdownColor: const Color(0xFF171F33), style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'Voice language', labelStyle: TextStyle(color: Colors.white70), enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Colors.white24))), items: const [DropdownMenuItem(value: 'mr_IN', child: Text('मराठी')), DropdownMenuItem(value: 'hi_IN', child: Text('हिंदी')), DropdownMenuItem(value: 'en_US', child: Text('English'))], onChanged: (v) async { if (v != null) await widget.onLocaleChanged(v); }),
-        ]),
-        Column(children: [Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [ _VoiceAction(icon: Icons.mic_rounded, label: 'Tap to Speak', onTap: widget.onTapSpeak), _VoiceAction(icon: Icons.headset_mic_rounded, label: widget.live ? 'Live बंद' : 'Live सुरू', onTap: widget.onLiveToggle), _VoiceAction(icon: Icons.stop_circle_outlined, label: 'Stop', onTap: widget.onStop) ]), const SizedBox(height: 16), Row(mainAxisAlignment: MainAxisAlignment.center, children: [TextButton.icon(onPressed: () async { await widget.onPause(); }, icon: const Icon(Icons.pause, color: Colors.white), label: const Text('Pause', style: TextStyle(color: Colors.white))), const SizedBox(width: 18), TextButton.icon(onPressed: () async { await widget.onResume(); }, icon: const Icon(Icons.play_arrow, color: Colors.white), label: const Text('Resume', style: TextStyle(color: Colors.white))) ]), const SizedBox(height: 10), const Text('टीप: Live Voice बोलणे, AI उत्तर आणि आवाज अशा टप्प्यांत काम करते.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontSize: 11))])
-      ]))),
-    );
-  }
-}
+  bool _busy = false;
+  late String _selectedLocale;
+  late double _volume, _speed;
+  @override void initState() { super.initState(); _selectedLocale = widget.locale; _volume = widget.voiceVolume; _speed = widget.voiceSpeed; }
 
-class _VoiceAction extends StatelessWidget {
-  final IconData icon; final String label; final Future<void> Function() onTap;
-  const _VoiceAction({required this.icon, required this.label, required this.onTap});
-  @override Widget build(BuildContext context) => Column(children: [InkWell(onTap: () async { await onTap(); }, borderRadius: BorderRadius.circular(40), child: CircleAvatar(radius: 29, backgroundColor: const Color(0xFF29345A), child: Icon(icon, color: Colors.white, size: 27))), const SizedBox(height: 7), Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11))]);
+  Future<void> _run(Future<void> Function() action, String message) async {
+    if (_busy) return;
+    HapticFeedback.selectionClick();
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), duration: const Duration(milliseconds: 900), behavior: SnackBarBehavior.floating, backgroundColor: const Color(0xFF244B91)));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  void _openSettings() {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(context: context, isScrollControlled: true, backgroundColor: Colors.transparent, builder: (sheetContext) => StatefulBuilder(builder: (context, setSheetState) => Container(
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+      decoration: const BoxDecoration(color: Color(0xFFF9FBFF), borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Center(child: Container(width: 42, height: 4, decoration: BoxDecoration(color: const Color(0xFFD5DDED), borderRadius: BorderRadius.circular(5)))),
+        const SizedBox(height: 18), const Text('Voice Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: Color(0xFF172B4D))),
+        const SizedBox(height: 18),
+        Row(children: const [Icon(Icons.volume_up_rounded, color: Color(0xFF315FC4)), SizedBox(width: 10), Text('आवाजाची पातळी', style: TextStyle(fontWeight: FontWeight.w600))]),
+        Slider(value: _volume, onChanged: (v) { setState(() => _volume = v); setSheetState(() {}); widget.onVolumeChanged(v); }, activeColor: const Color(0xFF3978E8)),
+        Row(children: const [Icon(Icons.speed_rounded, color: Color(0xFF315FC4)), SizedBox(width: 10), Text('बोलण्याचा वेग', style: TextStyle(fontWeight: FontWeight.w600))]),
+        Slider(value: ((_speed - .25) / .40).clamp(0.0, 1.0), onChanged: (v) { final rate = .25 + v * .40; setState(() => _speed = rate); setSheetState(() {}); widget.onSpeedChanged(rate); }, activeColor: const Color(0xFF3978E8)),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: const [Text('हळू', style: TextStyle(color: Colors.black54)), Text('जलद', style: TextStyle(color: Colors.black54))]),
+        const SizedBox(height: 12),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(onPressed: () => Navigator.pop(sheetContext), icon: const Icon(Icons.check_circle_outline), label: const Text('झाले'))),
+      ]),
+    )));
+  }
+
+  Widget _smallControl(IconData icon, String label, VoidCallback onTap, {bool active = false}) => Expanded(child: InkWell(
+    onTap: _busy ? null : () { HapticFeedback.selectionClick(); onTap(); }, borderRadius: BorderRadius.circular(16),
+    child: AnimatedContainer(duration: const Duration(milliseconds: 160), padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4), decoration: BoxDecoration(color: active ? const Color(0xFFE8F0FF) : Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: active ? const Color(0xFF6D91E8) : const Color(0xFFE4EAF5))),
+      child: Column(children: [Icon(icon, color: const Color(0xFF315FC4), size: 21), const SizedBox(height: 5), Text(label, style: const TextStyle(color: Color(0xFF243654), fontSize: 11, fontWeight: FontWeight.w600))]),
+    ),
+  ));
+
+  @override Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.voiceState,
+    builder: (context, _) {
+      final voice = widget.voiceState.value;
+      final active = voice.live || voice.listening || voice.speaking || voice.loading;
+      final status = voice.speaking ? 'AI उत्तर देत आहे' : voice.loading ? 'उत्तर तयार होत आहे' : voice.listening ? 'ऐकत आहे… तुम्ही बोला' : voice.live ? 'Voice Assistant सुरू आहे' : 'बोलण्यासाठी तयार';
+      final statusColor = voice.listening ? const Color(0xFF159B68) : voice.speaking ? const Color(0xFF6A55D8) : const Color(0xFF3978E8);
+      return Scaffold(
+        backgroundColor: const Color(0xFFF5F8FF),
+        appBar: AppBar(backgroundColor: const Color(0xFFF5F8FF), elevation: 0, foregroundColor: const Color(0xFF172B4D), title: const Text('SARTHAK AI', style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: .3)), actions: [Padding(padding: const EdgeInsets.only(right: 16), child: Center(child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7), decoration: BoxDecoration(color: const Color(0xFFE5F8EF), borderRadius: BorderRadius.circular(20)), child: Row(children: [Icon(Icons.circle, size: 8, color: statusColor), const SizedBox(width: 6), Text(voice.live ? 'Active' : 'Ready', style: const TextStyle(color: Color(0xFF236447), fontSize: 12, fontWeight: FontWeight.w600))]))))]),
+        body: SafeArea(child: LayoutBuilder(builder: (context, constraints) => SingleChildScrollView(child: ConstrainedBox(constraints: BoxConstraints(minHeight: constraints.maxHeight), child: Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 20), child: Column(children: [
+          const SizedBox(height: 12),
+          Container(width: 104, height: 104, decoration: BoxDecoration(shape: BoxShape.circle, gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF79C7FF), Color(0xFF5279E8), Color(0xFF8D6BEA)]), boxShadow: [BoxShadow(color: const Color(0xFF6E91E8).withOpacity(.20), blurRadius: 24, spreadRadius: 3)]), child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 48)),
+          const SizedBox(height: 20), const Text('तुमच्या AI शी बोला', style: TextStyle(color: Color(0xFF172B4D), fontSize: 25, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 7), const Text('मी तुमचे प्रश्न ऐकतो आणि उत्तर देतो', style: TextStyle(color: Color(0xFF64748B), fontSize: 14)),
+          const SizedBox(height: 24),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE2EAF7)), boxShadow: [BoxShadow(color: const Color(0xFF5279E8).withOpacity(.06), blurRadius: 14, offset: const Offset(0, 5))]), child: Row(children: [const Icon(Icons.language_rounded, color: Color(0xFF315FC4), size: 20), const SizedBox(width: 6), Expanded(child: DropdownButtonHideUnderline(child: DropdownButton<String>(isExpanded: true, value: _selectedLocale, style: const TextStyle(color: Color(0xFF243654), fontSize: 13, fontWeight: FontWeight.w600), items: const [DropdownMenuItem(value: 'mr_IN', child: Text('मराठी')), DropdownMenuItem(value: 'hi_IN', child: Text('हिंदी')), DropdownMenuItem(value: 'en_US', child: Text('English'))], onChanged: (v) { if (v != null) { setState(() => _selectedLocale = v); _run(() => widget.onLocaleChanged(v), 'भाषा बदलली'); } }}))), Container(width: 1, height: 30, color: const Color(0xFFE2EAF7)), _smallControl(Icons.tune_rounded, 'आवाज सेटिंग', _openSettings)])),
+          const SizedBox(height: 28),
+          AnimatedContainer(duration: const Duration(milliseconds: 250), width: 150, height: 150, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: active ? const [Color(0xFF4EA8F7), Color(0xFF7055E8)] : const [Color(0xFF72BFFF), Color(0xFF456FE0)]), boxShadow: [BoxShadow(color: statusColor.withOpacity(active ? .24 : .13), blurRadius: active ? 28 : 18, spreadRadius: active ? 5 : 2)]), child: Icon(voice.speaking ? Icons.volume_up_rounded : voice.listening ? Icons.graphic_eq_rounded : Icons.mic_rounded, color: Colors.white, size: 62)),
+          const SizedBox(height: 14), Container(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: statusColor.withOpacity(.35))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 8, color: statusColor), const SizedBox(width: 8), Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600, fontSize: 13))])),
+          const SizedBox(height: 24),
+          SizedBox(width: double.infinity, height: 56, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: active ? const Color(0xFFE8EEFA) : const Color(0xFF356FE0), foregroundColor: active ? const Color(0xFF315FC4) : Colors.white, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(17))), onPressed: _busy ? null : () => _run(active ? widget.onPause : widget.onLiveToggle, active ? 'Voice Pause केले' : 'Voice सुरू केले'), icon: Icon(active ? Icons.pause_rounded : Icons.mic_rounded), label: Text(active ? 'Pause  •  थांबवा' : 'Start  •  बोलायला सुरुवात करा', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)))),
+          const SizedBox(height: 14),
+          Row(children: [
+            _smallControl(Icons.stop_circle_outlined, 'Stop', () => _run(widget.onStop, 'Voice बंद केले')),
+            const SizedBox(width: 9),
+            _smallControl(Icons.play_circle_outline_rounded, 'Continue', () => _run(widget.onResume, 'पुन्हा सुरू केले')),
+            const SizedBox(width: 9),
+            _smallControl(Icons.volume_up_outlined, 'Volume', _openSettings),
+            const SizedBox(width: 9),
+            _smallControl(Icons.settings_outlined, 'Settings', _openSettings),
+          ]),
+          const SizedBox(height: 18), const Text('बोलणे पूर्ण झाल्यावर AI उत्तर देईल आणि पुन्हा ऐकायला तयार होईल.', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF718096), fontSize: 12)),
+        ]))))),
+      );
+    },
+  );
 }
