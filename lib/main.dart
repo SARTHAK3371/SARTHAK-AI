@@ -2320,7 +2320,52 @@ class _SarthakVoiceScreenState extends State<SarthakVoiceScreen> {
           const SizedBox(height: 20), const Text('तुमच्या AI शी बोला', style: TextStyle(color: Color(0xFF172B4D), fontSize: 25, fontWeight: FontWeight.bold)),
           const SizedBox(height: 7), const Text('मी तुमचे प्रश्न ऐकतो आणि उत्तर देतो', style: TextStyle(color: Color(0xFF64748B), fontSize: 14)),
           const SizedBox(height: 24),
-          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE2EAF7)), boxShadow: [BoxShadow(color: const Color(0xFF5279E8).withOpacity(.06), blurRadius: 14, offset: const Offset(0, 5))]), child: Row(children: [const Icon(Icons.language_rounded, color: Color(0xFF315FC4), size: 20), const SizedBox(width: 6), Expanded(child: DropdownButtonHideUnderline(child: DropdownButton<String>(isExpanded: true, value: _selectedLocale, style: const TextStyle(color: Color(0xFF243654), fontSize: 13, fontWeight: FontWeight.w600), items: const [DropdownMenuItem(value: 'mr_IN', child: Text('मराठी')), DropdownMenuItem(value: 'hi_IN', child: Text('हिंदी')), DropdownMenuItem(value: 'en_US', child: Text('English'))], onChanged: (v) { if (v != null) { setState(() => _selectedLocale = v); _run(() => widget.onLocaleChanged(v), 'भाषा बदलली'); } }}))), Container(width: 1, height: 30, color: const Color(0xFFE2EAF7)), _smallControl(Icons.tune_rounded, 'आवाज सेटिंग', _openSettings)])),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFE2EAF7)),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF5279E8).withOpacity(.06),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.language_rounded, color: Color(0xFF315FC4), size: 20),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: _selectedLocale,
+                      style: const TextStyle(
+                        color: Color(0xFF243654),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'mr_IN', child: Text('मराठी')),
+                        DropdownMenuItem(value: 'hi_IN', child: Text('हिंदी')),
+                        DropdownMenuItem(value: 'en_US', child: Text('English')),
+                      ],
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() => _selectedLocale = value);
+                        _run(() => widget.onLocaleChanged(value), 'भाषा बदलली');
+                      },
+                    ),
+                  ),
+                ),
+                Container(width: 1, height: 30, color: const Color(0xFFE2EAF7)),
+                _smallControl(Icons.tune_rounded, 'आवाज सेटिंग', _openSettings),
+              ],
+            ),
+          ),
           const SizedBox(height: 28),
           AnimatedContainer(duration: const Duration(milliseconds: 250), width: 150, height: 150, decoration: BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: active ? const [Color(0xFF4EA8F7), Color(0xFF7055E8)] : const [Color(0xFF72BFFF), Color(0xFF456FE0)]), boxShadow: [BoxShadow(color: statusColor.withOpacity(active ? .24 : .13), blurRadius: active ? 28 : 18, spreadRadius: active ? 5 : 2)]), child: Icon(voice.speaking ? Icons.volume_up_rounded : voice.listening ? Icons.graphic_eq_rounded : Icons.mic_rounded, color: Colors.white, size: 62)),
           const SizedBox(height: 14), Container(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: statusColor.withOpacity(.35))), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 8, color: statusColor), const SizedBox(width: 8), Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.w600, fontSize: 13))])),
