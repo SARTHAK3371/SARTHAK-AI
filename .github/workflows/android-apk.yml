@@ -26,7 +26,39 @@ jobs:
       - name: Generate Android Files
         run: |
           flutter create --org com.example --project-name sarthak_ai --platforms=android .
+      - name: Download PDF Fonts
+        run: |
+          mkdir -p assets/fonts
 
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSansDevanagari-Regular.ttf
+
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSans-Regular.ttf
+
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSansArabic-Regular.ttf
+
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstamil/NotoSansTamil%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSansTamil-Regular.ttf
+
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSansBengali-Regular.ttf
+
+          curl -fL --retry 3 "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansthai/NotoSansThai%5Bwdth%2Cwght%5D.ttf" -o assets/fonts/NotoSansThai-Regular.ttf
+
+          echo "PDF fonts downloaded successfully"
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("pubspec.yaml")
+          content = path.read_text()
+
+          if "assets/fonts/" not in content:
+              content = content.replace(
+                  "  uses-material-design: true",
+                  "  uses-material-design: true\n  assets:\n    - assets/fonts/"
+              )
+
+          path.write_text(content)
+          print("PDF font assets configured")
+          PY
       - name: Configure Microphone and Speech Recognition
         run: |
           python3 - <<'PY'
